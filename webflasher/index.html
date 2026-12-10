@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flash Watch OS — ESP32-S3 AMOLED 2.06</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#14181d; --line:#242b33; --text:#e8edf3;
+    --muted:#93a1b1; --accent:#5ee0c0; --warn:#ffb86b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:48px 24px 80px}
+  header{display:flex;gap:16px;align-items:center;margin-bottom:8px}
+  .dot{width:44px;height:44px;border-radius:50%;flex:0 0 auto;
+       background:radial-gradient(circle at 30% 30%,#2a3a44,#0d1114 70%);
+       border:1px solid var(--line);box-shadow:inset 0 0 12px #0006}
+  h1{font-size:26px;margin:0;letter-spacing:-.02em}
+  .sub{color:var(--muted);margin:2px 0 32px}
+  h2{font-size:17px;margin:32px 0 8px;color:var(--text)}
+  p,li{color:#c9d4e0}
+  ol{padding-left:22px}
+  li{margin:6px 0}
+  code{background:#1a2026;border:1px solid var(--line);border-radius:6px;
+       padding:1px 6px;font-size:13.5px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+  esp-web-install-button{display:block;margin:20px 0 8px}
+  esp-web-install-button button{font:inherit;font-weight:600}
+  .note{color:var(--muted);font-size:14px}
+  a{color:var(--accent)}
+  .badge{display:inline-block;font-size:12px;color:#0b0d10;background:var(--accent);
+         border-radius:999px;padding:2px 10px;font-weight:700;vertical-align:middle}
+  .warn{color:var(--warn)}
+  footer{margin-top:40px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);
+         padding-top:16px}
+</style>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="dot"></div>
+    <div>
+      <h1>Watch OS</h1>
+      <div class="sub">Voice memos, notifications and a step counter for the Waveshare ESP32-S3-Touch-AMOLED-2.06</div>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2 style="margin-top:0">Flash from this browser <span class="badge">no tools</span></h2>
+    <p>Plug the watch into USB, then press Install. Chrome or Edge on desktop is required —
+       Firefox and Safari cannot talk to the board.</p>
+    <esp-web-install-button manifest="manifest.json"></esp-web-install-button>
+    <p class="note">The first flash erases the factory firmware. Downloads <code>watch-os-merged.bin</code>
+      (2.2 MB) from this page and writes it at offset 0, which sets up the bootloader,
+      partition table and application in one pass.</p>
+  </div>
+
+  <h2>Before you press Install</h2>
+  <ol>
+    <li>Use a USB data cable. Charge-only cables power the watch but carry no data.</li>
+    <li>Connect the watch and wait for a new serial port to appear.
+        On Linux that is <code>/dev/ttyACM0</code>; on macOS <code>/dev/cu.usbmodem*</code>.</li>
+    <li>Close anything else that holds the port — a serial monitor or a previous flasher.</li>
+    <li>If the page finds no device, hold <em>BOOT</em> while plugging in, then press Install again.</li>
+  </ol>
+
+  <h2>After flashing</h2>
+  <ol>
+    <li>The watch boots to a clock face. Swipe from the left edge to open the launcher.</li>
+    <li>Open <strong>Settings → Wi-Fi</strong> and join your network (2.4 GHz).</li>
+    <li>Open <strong>Settings → Link</strong> and type the address of the machine running Hermes
+        plus the device token from <code>hermes watch token</code>.</li>
+    <li>Press the top button to record a memo. It uploads when it is on Wi-Fi or USB power.</li>
+  </ol>
+
+  <h2 class="warn">Prefer the command line?</h2>
+  <p>This page is a convenience. <a href="../docs/flashing.md">docs/flashing.md</a> has the
+     <code>esptool</code> commands for macOS, Windows and Linux, including how to build from source.</p>
+
+  <footer>
+    Firmware for the <a href="https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm">Waveshare
+    ESP32-S3-Touch-AMOLED-2.06</a>. Web flashing uses <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>.
+  </footer>
+</main>
+</body>
+</html>

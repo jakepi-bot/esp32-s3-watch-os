@@ -1,0 +1,25 @@
+name: hermes-watch
+label: Hermes Watch
+kind: standalone
+version: 1.0.0
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=0.21.6"
+description: >
+  Voice memos from the ESP32-S3 AMOLED watch firmware in this repository.
+  The plugin listens for the watch's uploads, transcribes them with Hermes's own
+  speech-to-text, asks Hermes for a short summary, and files the memo (summary,
+  transcript and audio) in an Obsidian folder you choose. Models and folder are
+  configurable; the defaults come from your Hermes install.
+author: jakepi-bot
+license: MIT
+homepage: https://github.com/jakepi-bot/esp32-s3-watch-os
+tags: [watch, voice, memos, obsidian, hardware]
+provides_tools:
+  - watch_status
+  - watch_memos
+  - watch_token
+  - watch_configure
+provides_hooks:
+  - on_session_start
+python_dependencies: []

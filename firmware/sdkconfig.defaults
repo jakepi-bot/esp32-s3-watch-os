@@ -1,0 +1,82 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_USE_CLIB_STRING=y
+CONFIG_LV_USE_CLIB_SPRINTF=y
+CONFIG_LV_DEF_REFR_PERIOD=15
+CONFIG_LV_OS_FREERTOS=y
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM is not set
+CONFIG_LV_FONT_MONTSERRAT_14=y
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_18=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+CONFIG_LV_USE_SNAPSHOT=y
+# CONFIG_LV_USE_PERF_MONITOR is not set
+CONFIG_LV_USE_SYSMON=y
+
+# USB is the only console: the UART0 pads are reserved debug pads on this board.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# BLE: Apple Notification Center Service client (peripheral that acts as GATT client).
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=5120
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+
+# A blank or non-FAT card is formatted FAT32 on first mount. The card is a
+# scratch disk for recordings, and IDF cannot read exFAT at all.
+CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL=y
+
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_32=y
+CONFIG_LV_FONT_MONTSERRAT_56=y
+CONFIG_BT_NIMBLE_SMP_REMOVE_BOND_ON_PAIR_FAIL_AS_PRPH=y
+
+# FatFs buffers must be DMA-capable internal RAM: with them in PSRAM every
+# SD read bounces through an internal buffer and fails with
+# "allocate_dma_buf: not enough mem, err=0x101" once Wi-Fi is up.
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
+
+# Keep internal RAM for DMA-capable allocations (SD, BLE); small heap
+# allocations go to PSRAM.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
+CONFIG_BT_NIMBLE_SM_LVL=3
+CONFIG_BT_NIMBLE_SM_SC_ONLY=1
+CONFIG_BT_NIMBLE_SM_LEGACY=n
+CONFIG_BT_NIMBLE_GATT_MAX_PROCS=8
+
+# The power-key handler starts the recorder and asks the UI to follow; 3584 bytes
+# overflowed on the refresh path even with the page build deferred to the LVGL task.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
+# Power. The controller was waking for every advertising interval and every
+# connection event; modem sleep parks it in between on the main crystal, which is
+# the one low-power clock that keeps working under DFS. PM_ENABLE adds DFS so the
+# CPU idles at 80 MHz instead of 240. Neither changes what the watch can do.
+CONFIG_PM_ENABLE=y
+# Without tickless idle the idle task holds CPU_FREQ_MAX and DFS never drops a
+# single hertz, so PM_ENABLE alone buys nothing.
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y

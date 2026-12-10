@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4"
+  waveshare/esp32_s3_touch_amoled_2_06: "^2.0.1"
+  lvgl/lvgl: "9.5.0"
