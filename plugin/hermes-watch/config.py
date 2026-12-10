@@ -73,17 +73,27 @@ def hermes_defaults() -> dict[str, Any]:
     these keys, and the plugin still works with its own fallbacks.
     """
     out: dict[str, Any] = {}
+
+    def dig(cfg: Any, *path: str) -> str:
+        cur = cfg
+        for key in path:
+            if not isinstance(cur, dict) or key not in cur:
+                return ""
+            cur = cur[key]
+        return cur if isinstance(cur, str) else ""
+
     try:
-        from hermes_cli.config_effective import load_root_config, cfg_get  # type: ignore
+        # load_root_config() is a documented plugin surface: the root home's merged
+        # config, whatever profile the caller runs in.
+        from hermes_cli.config_effective import load_root_config  # type: ignore
 
         cfg = load_root_config()
-        out["model"] = cfg_get(cfg, "model", "default", default="") or ""
-        out["stt_provider"] = cfg_get(cfg, "stt", "provider", default="") or ""
-        out["stt_model"] = (
-            cfg_get(cfg, "stt", "local", "model", default="")
-            or cfg_get(cfg, "stt", "model", default="")
-            or ""
-        )
+        model = cfg.get("model") if isinstance(cfg, dict) else None
+        out["model"] = dig(cfg, "model", "default") or (model if isinstance(model, str) else "")
+        out["stt_provider"] = dig(cfg, "stt", "provider")
+        out["stt_model"] = (dig(cfg, "stt", "local", "model")
+                            or dig(cfg, "stt", "model")
+                            or dig(cfg, "voice", "speech_server", "transcription_model"))
         out["profile"] = os.environ.get("HERMES_PROFILE", "") or ""
     except Exception as exc:  # noqa: BLE001 - never break registration over a default
         out["error"] = f"{type(exc).__name__}: {exc}"
