@@ -1,0 +1,15 @@
+{
+  "name": "Watch OS (ESP32-S3 AMOLED 2.06)",
+  "version": "1.0.0",
+  "funding_url": "https://github.com/jakepi-bot",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "improv": false,
+      "parts": [
+        { "path": "watch-os-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}
