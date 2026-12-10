@@ -21,6 +21,7 @@
 #include "settings.h"
 #include "svc_ancs.h"
 #include "svc_time.h"
+#include "pwr_log.h"
 #include "esp_pm.h"
 #include "esp_private/esp_clk.h"
 #include "svc_gatt.h"
@@ -96,8 +97,10 @@ static int cmd_batt(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    printf("batt %d%% %d mV %d mA %s%s | regs %02x %02x %02x %02x %02x\n",
-           wd_pmu_battery_pct(), wd_pmu_battery_mv(), wd_pmu_batt_ma(),
+    int ma = wd_pmu_batt_ma();
+    printf("batt %d%% %d mV %s %s%s | regs %02x %02x %02x %02x %02x\n",
+           wd_pmu_battery_pct(), wd_pmu_battery_mv(),
+           ma == -9999 ? "current n/a" : "current",
            wd_pmu_charging() ? "charging" : "discharging",
            wd_pmu_vbus_in() ? " vbus" : "",
            wd_pmu_raw(0x00), wd_pmu_raw(0x34), wd_pmu_raw(0x35),
@@ -534,6 +537,16 @@ static int cmd_ui(int argc, char **argv)
     return 0;
 }
 
+static int cmd_pwrlog(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+        pwr_log_clear();
+        return 0;
+    }
+    pwr_log_dump();
+    return 0;
+}
+
 static int cmd_pm(int argc, char **argv)
 {
     (void)argc;
@@ -688,8 +701,8 @@ static int cmd_sd(int argc, char **argv)
 static int cmd_info(int argc, char **argv)
 {
     (void)argc; (void)argv;
-    printf("ble=%s connected=%d recv=%d\n", wd_ancs_state_name(), wd_ancs_connected(),
-           wd_ancs_received());
+    printf("ble=%s connected=%d recv=%d adv=%dms\n", wd_ancs_state_name(), wd_ancs_connected(),
+           wd_ancs_received(), wd_ancs_adv_interval_ms());
     printf("view=%s notif=%d unread=%d wifi=%d bt=%d ip=%s heap=%u\n",
            ui_view_name(), wd_notif_count(), wd_notif_unread(),
            wd_conn_wifi_enabled(), wd_conn_bt_enabled(), wd_conn_wifi_ip(),
@@ -788,6 +801,7 @@ void console_start(void)
         {.command = "time", .help = "time [set <epoch>|sync]: clock and sync state", .func = cmd_time},
         {.command = "reboot", .help = "reboot: restart the watch", .func = cmd_reboot},
         {.command = "pm", .help = "pm: cpu frequency and power locks", .func = cmd_pm},
+        {.command = "pwrlog", .help = "pwrlog [clear]: one-minute battery trace", .func = cmd_pwrlog},
     {.command = "bt", .help = "bt state|on|off|pair", .func = cmd_bt},
     {.command = "rec", .help = "rec start|stop|list|play <f>|stats <f>|upload <f>|del <f>", .func = cmd_rec},
         {.command = "ui", .help = "ui face [n]|launcher|notif|settings|rec|timer|sw|calc|power", .func = cmd_ui},

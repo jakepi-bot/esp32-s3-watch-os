@@ -89,17 +89,30 @@ static int pmu_current_regs(uint8_t hi_reg, uint8_t lo_reg)
 static int pmu_raw_reg(uint8_t reg);
 extern "C" int wd_pmu_raw(uint8_t reg) { return pmu_raw_reg(reg); }
 
+/* The AXP2101 has no battery current ADC - XPowersLib implements
+ * getBattDischargeCurrent() for the AXP192 and AXP202 only, and 0x34/0x35 is the
+ * battery voltage ADC (it read 4116 mV where this used to report 2058 mA, i.e.
+ * voltage/2). Charge current is the configured limit, not a measurement, so there
+ * is no honest number to return here. -9999 = unknown. */
 extern "C" int wd_pmu_batt_ma(void)
+{
+    return -9999;
+}
+
+static int pmu_current_regs_unused(uint8_t hi_reg, uint8_t lo_reg);
+static int pmu_current_regs_unused(uint8_t hi_reg, uint8_t lo_reg)
 {
     int dis = pmu_current_regs(0x34, 0x35);
     int chg = pmu_current_regs(0x36, 0x37);
     if (dis == -9999 && chg == -9999) {
         return -9999;
     }
-    if (chg > 0) {
-        return chg;
+    /* 0x36/0x37 reports the charge-current setpoint (300 mA) whether or not the
+     * charger is running, so it cannot be trusted off the cable - gate on VBUS. */
+    if (wd_pmu_vbus_in()) {
+        return chg > 0 ? chg : 0;
     }
-    return dis > 0 ? -dis : dis;
+    return dis > 0 ? -dis : 0;
 }
 extern "C" bool wd_pmu_charging(void) { return PMU.isCharging(); }
 /* XPowersLib's isVbusIn() tests 0x01 bit3, which the AXP2101 datasheet defines as

@@ -114,6 +114,7 @@ Honest list, because you are about to wear it:
 | [Architecture](docs/architecture.md) | How the firmware is put together: tasks, services, memory, Bluetooth, audio, power |
 | [Hardware](docs/hardware.md) | Board, chips, pin map, panel geometry, what the BSP does not give you |
 | [Troubleshooting](docs/troubleshooting.md) | Watch will not flash, will not join Wi-Fi, memos never arrive |
+| [Power](docs/power.md) | What drains the battery, why the PMU cannot report current, how to measure it |
 
 The firmware source is in [`firmware/`](firmware), the plugin in [`plugin/hermes-watch`](plugin/hermes-watch),
 and the browser flasher in [`webflasher/`](webflasher).

@@ -26,6 +26,8 @@ bool      wd_ancs_adv_active(void);
 
 /* Lightweight status for the About screen and the console. */
 const char *wd_ancs_state_name(void);
+/* 100..150 ms while a phone is around, 500..600 ms once nothing has connected. */
+int wd_ancs_adv_interval_ms(void);
 const char *wd_ancs_local_name(void);
 int wd_ancs_received(void);
 

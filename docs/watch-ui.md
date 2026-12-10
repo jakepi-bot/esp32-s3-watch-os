@@ -71,7 +71,7 @@ everything is already delivered.
 
 **Settings → Hermes notes** is where the upload address and token go:
 
-- **address**: `http://192.168.0.10:8766` — your computer's LAN address and the plugin's port
+- **address**: `http://192.168.1.50:8766` — your computer's LAN address (example) and the plugin's port
 - **token**: the string `hermes watch token` prints
 
 ## Notifications (iPhone)
