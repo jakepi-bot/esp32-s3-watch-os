@@ -45,7 +45,7 @@ covers building the firmware from source and going back to the factory firmware.
 The plugin receives the recordings and turns them into notes.
 
 ```bash
-hermes plugins install jakepi-bot/esp32-s3-watch-os/plugin/hermes-watch
+hermes plugins install jakepi-bot/esp32-s3-watch-os/plugin/hermes-watch --enable
 hermes watch status
 ```
 

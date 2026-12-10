@@ -10,9 +10,14 @@ python3 tests/run_tests.py              # everything (~3 min)
 python3 tests/run_tests.py layout bt    # by name substring
 ```
 
-The host needs the watch on `/dev/ttyACM0` and a `watch_cmd.py` helper next to your home
-directory (or set `WATCH_CMD`); `WATCH_SSH_PASSWORD` is only used if the remote needs
-sudo.
+The host needs the watch on `/dev/ttyACM0` and `pyserial`. Copy the helper over once:
+
+```bash
+scp firmware/tests/watch_cmd.py pi@192.0.2.10:~/
+```
+
+Set `WATCH_CMD` if you keep it somewhere else; `WATCH_PORT` overrides the device and
+`WATCH_SSH_PASSWORD` is only used if the remote needs sudo.
 
 ## What each test covers
 
