@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for watch-os, driven over the serial console of the host the watch is
-plugged into (set WATCH_SSH_HOST; see tests/README.md).
+"""Regression tests for watch-os, driven over the serial console on pitest.
 
 Every test asserts on state the firmware reports (`ui dump`, `wifi state`,
 `bt state`) or on what the Pi sees on the air (BLE scan). Nothing here trusts a
@@ -16,15 +15,24 @@ import subprocess
 import sys
 import time
 
-# The tests drive the watch over ssh, so point them at whatever machine the watch is
-# plugged into. Nothing about a particular host belongs in the repo.
-PI = os.environ.get("WATCH_SSH_HOST", "")
-if not PI:
-    sys.exit("WATCH_SSH_HOST is not set. Export an ssh target for the machine the watch\n"
-             "is plugged into, for example:  export WATCH_SSH_HOST=pi@192.0.2.10\n"
-             "See tests/README.md.")
-WATCH_CMD = os.environ.get("WATCH_CMD", "python3 ~/watch_cmd.py")
-PI_PW = os.environ.get("WATCH_SSH_PASSWORD", "")   # only for sudo over ssh, optional
+# Host that the watch is plugged into. Set WATCH_PI (user@host) for your own bench;
+# the default assumes an ssh alias called "watchbench".
+PI = os.environ.get("WATCH_PI", "watchbench")
+WATCH_CMD = "python3 ~/watch_cmd.py"
+
+
+def pi_password():
+    """sudo password for the Pi, read from the agent env - never stored in the repo."""
+    try:
+        for line in open(os.path.expanduser("~/.hermes/.env")):
+            if line.startswith("PI_PWD="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+PI_PW = pi_password()
 
 # Panel geometry: 410x502, the glass has ~56 px corner radius.
 W, H, CORNER_R = 410, 502, 56

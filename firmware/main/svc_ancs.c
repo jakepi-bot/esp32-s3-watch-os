@@ -452,14 +452,25 @@ static int64_t s_adv_next_try_ms;
 static bool s_slow_adv;
 static int64_t s_last_link_ms;
 
+int wd_ancs_adv_interval_ms(void)
+{
+    return s_slow_adv ? 500 : 100;
+}
+static const int64_t s_boot_ms = 0;   /* esp_timer starts at zero: uptime in ms */
+
 static void adv_keeper_cb(void *arg)
 {
     (void)arg;
     if (!s_running || s_adv_paused || s.state >= ST_CONNECTED) {
         return;
     }
-    int64_t idle_ms = esp_timer_get_time() / 1000 - s_last_link_ms;
-    if (!s_slow_adv && s_last_link_ms && idle_ms > 120000) {
+    /* A watch that has never connected since boot is the common case (phone out of
+     * range, or not paired yet) and it used to stay at 100 ms advertising forever,
+     * because the backoff was anchored on the last connection time. Anchor it on
+     * boot when there has been no connection yet. */
+    int64_t ref_ms = s_last_link_ms ? s_last_link_ms : s_boot_ms;
+    int64_t idle_ms = esp_timer_get_time() / 1000 - ref_ms;
+    if (!s_slow_adv && idle_ms > 120000) {
         s_slow_adv = true;
         evlog("no link for %lld s, slow advertising", (long long)(idle_ms / 1000));
         if (ble_gap_adv_active()) {

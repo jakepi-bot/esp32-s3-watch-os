@@ -1,30 +1,18 @@
 # watch-os regression tests
 
-Driven over the serial console, against a watch plugged into a host you can ssh to.
-The tests assert on state the firmware reports or on what that host's Bluetooth adapter
-sees on the air - never on a screenshot being "about right".
+Driven over the serial console from the host, against the watch attached to
+`watchbench` (`/dev/ttyACM0`); point `WATCH_PI` at your own `user@host`. The tests assert on state the
+firmware reports or on what the Pi sees on the air — never on a screenshot
+being "about right".
 
-```bash
-export WATCH_SSH_HOST=pi@192.0.2.10     # whatever machine the watch is plugged into
-python3 tests/run_tests.py              # everything (~3 min)
-python3 tests/run_tests.py layout bt    # by name substring
-```
-
-The host needs the watch on `/dev/ttyACM0` and `pyserial`. Copy the helper over once:
-
-```bash
-scp firmware/tests/watch_cmd.py pi@192.0.2.10:~/
-```
-
-Set `WATCH_CMD` if you keep it somewhere else; `WATCH_PORT` overrides the device and
-`WATCH_SSH_PASSWORD` is only used if the remote needs sudo.
+    python3 tests/run_tests.py              # everything (~3 min)
+    python3 tests/run_tests.py layout bt    # by name substring
 
 ## What each test covers
 
 | test | asserts |
 |---|---|
 | `layout` | settings page: no two labels overlap, nothing outside the panel, no text inside the corner radius |
-| `corners` | every app keeps its content inside the rounded glass corners |
 | `timezone` | the tz value sits beside the "Time zone" label, not on top of it |
 | `header` | scrolled rows are clipped by the list and hidden by the header bar |
 | `tap` | every clickable object is at least 44x44 px (HIG 44pt / Material 48dp) |

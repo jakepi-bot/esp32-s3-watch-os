@@ -44,7 +44,7 @@ static const ble_uuid16_t k_batt_uuid  = BLE_UUID16_INIT(0x2A19);
 /* Static, writable copies: the GATT layer keeps the pointer, not the value. */
 static char k_manufacturer[] = "watch-os";
 static char k_model[]        = "AMOLED 2.06";
-static char k_firmware[]     = "1.0.0";
+static char k_firmware[]     = "1.1.0";
 static char k_hardware[]     = "ESP32-S3";
 
 static int str_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt,

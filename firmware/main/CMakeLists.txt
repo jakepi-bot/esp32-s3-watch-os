@@ -23,6 +23,7 @@ idf_component_register(
          "rec_adpcm.c"
          "svc_audio.c"
          "svc_steps.c"
+         "pwr_log.c"
          "app_steps.c"
          "face_digital.c"
          "face_minimal.c"

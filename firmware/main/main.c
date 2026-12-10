@@ -22,6 +22,7 @@
 #include "apps.h"
 #include "svc_time.h"
 #include "svc_steps.h"
+#include "pwr_log.h"
 #include "svc_alarm.h"
 #include "ui.h"
 #include "watch_drivers.h"
@@ -154,6 +155,25 @@ static lv_display_t *display_bringup(void)
     return disp;
 }
 
+/* Brightness 0 is not "off" on this panel: the SH8601 keeps scanning and LVGL keeps
+ * re-rendering the face every 15 ms, so the display path never leaves the power
+ * budget. Pausing the refresh timer is what actually idles it. */
+static void panel_set_lit(bool lit, uint8_t brightness)
+{
+    bsp_display_brightness_set(lit ? brightness : 0);
+    if (bsp_display_lock(100)) {
+        lv_timer_t *rt = lv_display_get_refr_timer(NULL);
+        if (rt) {
+            if (lit) {
+                lv_timer_resume(rt);
+            } else {
+                lv_timer_pause(rt);
+            }
+        }
+        bsp_display_unlock();
+    }
+}
+
 void app_main(void)
 {
     /* Dynamic frequency scaling: the watch spends nearly all its life waiting, and
@@ -239,6 +259,8 @@ void app_main(void)
         ESP_LOGW(TAG, "connectivity init failed");
     }
 
+    pwr_log_init();
+
     if (g_settings.vibe_on && motor_ok) {
         wd_motor_play(WD_HAPTIC_TAP);
     }
@@ -283,12 +305,14 @@ void app_main(void)
             if (!screen_on) {
                 screen_on = true;
                 zbase = 0;
-                bsp_display_brightness_set(g_settings.brightness);
+                panel_set_lit(true, g_settings.brightness);
             }
             lv_display_trigger_activity(NULL);
         }
         /* 150 ms so a wrist move wakes the panel quickly; the one-second work below
          * is gated on sub instead of the loop period */
+        pwr_log_tick(screen_on);
+
         vTaskDelay(pdMS_TO_TICKS(150));
         sub++;
 
@@ -302,7 +326,7 @@ void app_main(void)
         }
         if (screen_on && to && idle > to) {
             screen_on = false;
-            bsp_display_brightness_set(0);
+            panel_set_lit(false, g_settings.brightness);
             ESP_LOGI(TAG, "screen off, idle %ums", (unsigned)idle);
         } else if (!screen_on) {
             bool touched = idle < 400;
@@ -332,7 +356,7 @@ void app_main(void)
                 screen_on = true;
                 zbase = 0;
                 lv_display_trigger_activity(NULL);   /* idle clock starts again */
-                bsp_display_brightness_set(g_settings.brightness);
+                panel_set_lit(true, g_settings.brightness);
                 if (touched && bsp_display_lock(0)) {
                     /* Waking goes back to the face, and the tap that woke it is spent
                      * doing that. lv_indev_wait_release() makes LVGL drop this press,
@@ -359,7 +383,7 @@ void app_main(void)
                     screen_on = true;
                     zbase = 0;
                     lv_display_trigger_activity(NULL);
-                    bsp_display_brightness_set(g_settings.brightness);
+                    panel_set_lit(true, g_settings.brightness);
                     ESP_LOGI(TAG, "screen on (button)");
                 }
                 if (bsp_display_lock(0)) {
@@ -401,7 +425,7 @@ void app_main(void)
                     screen_on = true;
                     zbase = 0;
                     lv_display_trigger_activity(NULL);
-                    bsp_display_brightness_set(g_settings.brightness);
+                    panel_set_lit(true, g_settings.brightness);
                     ESP_LOGI(TAG, "screen on (power key)");
                 }
                 /* Every widget touched here is built by the LVGL task, not by app_main:
