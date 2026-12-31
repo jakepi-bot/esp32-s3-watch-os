@@ -35,6 +35,8 @@ From the vendor BSP header (`esp32_s3_touch_amoled_2_06.h`):
 | microSD CLK / CMD / D0 | 2 / 1 / 3 |
 | Backlight | none — panel command `0x51` |
 | Power key | AXP2101 interrupt, not a GPIO |
+| BOOT button | 0 (GPIO0) |
+| Panel tearing input (LCD_TE) | 13 |
 
 The power key is deliberately *not* a GPIO: it is an interrupt from the PMU, polled at
 about 2 Hz by the firmware. Holding it at power-on puts the board into download mode.
@@ -57,6 +59,10 @@ Panel notes worth knowing before you change anything:
   `bsp_display_start()` sets it to 100%, which is too bright for a worn watch — the
   firmware restores the stored value after the BSP starts.
 - Touch is an FT6146 at `0x38`, not the FT3168 some wiki pages list for this board.
+- **GPIO13 is the panel's tearing-effect input (LCD_TE), not a boost enable.** Do not
+  drive it. The panel's supply enable is `DSI_PWR_EN` on ALDO2 (the board owner
+  measured that switching ALDO2 off costs +13 mA); sleep is `SLPIN (0x10)` and wake is
+  `SLPOUT (0x11)` alone.
 - The glass has roughly a 56 px corner radius while the panel is 410 × 502. Anything drawn
   near a corner is physically cut off, which is why the UI keeps a safe inset and why
   `ui audit` exists.
@@ -68,15 +74,20 @@ USB-C and managed by the AXP2101; the Power app shows percentage, cell voltage, 
 state and PMU temperature. The PMU also cuts the rails on shutdown, so the watch really
 does stop drawing current when it is off.
 
+The cell is sold as 400 mAh, but an owner's measurement of the board's cell put it nearer
+150–200 mAh, so treat the label as marketing and judge life from the voltage trace.
+
 Measured on the bench: roughly a day and a half with Bluetooth on and default brightness,
-longer with Bluetooth off or the minimal face. The single largest lever is brightness.
+longer with Bluetooth off or the minimal face. The single largest lever is brightness;
+see [power.md](power.md) for the full picture and the on-device trace.
 
 ## What is not on this board
 
 - No speaker amplifier beyond the ES8311's own output — it is a small watch speaker.
 - No Wi-Fi 5 GHz radio.
-- No second button and no crown. The coin motor is on GPIO18 with LEDC PWM — the pin is
-  wired on the board but missing from the published GPIO table, so it is easy to miss.
+- No crown. There are two buttons: the AXP2101 power key on the top edge and the BOOT
+  button (GPIO0) on the board edge. The coin motor is on GPIO18 with LEDC PWM — the pin
+  is wired on the board but missing from the published GPIO table, so it is easy to miss.
 
 ## Before you flash
 

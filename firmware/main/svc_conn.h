@@ -13,7 +13,10 @@ typedef struct {
 
 /* ---- wifi ---- */
 esp_err_t wd_conn_init(void);
-bool      wd_conn_wifi_enabled(void);
+bool wd_conn_wifi_enabled(void);
+/* Long transfers keep the station up past the idle window: call this while one is in
+ * flight, or the watchdog switches Wi-Fi off underneath it. */
+void wd_conn_wifi_note_use(void);
 esp_err_t wd_conn_wifi_set_enabled(bool on);
 #define WD_WIFI_RETRIES 5
 typedef enum { WD_WIFI_IDLE, WD_WIFI_CONNECTING, WD_WIFI_CONNECTED, WD_WIFI_FAILED } wd_wifi_state_t;

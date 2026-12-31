@@ -127,6 +127,7 @@ void ui_scroll_to(int y)
  * objects directly. */
 #define C_TOAST 0x1A1D24
 static char s_toast_msg[64];
+static uint32_t s_toast_ms = 2500;
 static lv_obj_t *s_toast;
 
 static void toast_show_cb(void *arg)
@@ -154,17 +155,30 @@ static void toast_show_cb(void *arg)
      * top or bottom edge loses its corners */
     lv_obj_align(s_toast, LV_ALIGN_CENTER, 0, 0);
     s_toast_msg[0] = '\0';
-    lv_obj_delete_delayed(s_toast, 2500);
+    lv_obj_delete_delayed(s_toast, s_toast_ms);
     s_toast = NULL;
 }
 
-void ui_toast(const char *msg)
+static void toast_set(const char *msg, uint32_t ms)
 {
     if (!msg || !msg[0]) {
         return;
     }
     snprintf(s_toast_msg, sizeof(s_toast_msg), "%s", msg);
+    s_toast_ms = ms ? ms : 2500;
     lv_async_call(toast_show_cb, NULL);
+}
+
+void ui_toast(const char *msg)
+{
+    toast_set(msg, 2500);
+}
+
+/* A message that must outlive the default: sleep mode tells the wearer how to get
+ * the screen back, and 2.5 s of a 5 s darkening is a race the user can lose. */
+void ui_toast_for(const char *msg, uint32_t ms)
+{
+    toast_set(msg, ms);
 }
 
 /* ---- corner audit -------------------------------------------------------- */
@@ -556,7 +570,9 @@ static void show_launcher(void)
 
         /* nine apps in a 3x3 grid: two columns could not hold them without a
          * fifth row, and a fifth row runs into the corner radius */
-        add_tile(s_launcher,  18,  62, 122, 122, LV_SYMBOL_BELL,     "Alerts",   app_notif_create,    0xFFB020);
+        /* Alerts left the grid: a swipe down from any face already opens it, and the
+         * slot is better spent on something the watch does not otherwise show. */
+        add_tile(s_launcher,  18,  62, 122, 122, LV_SYMBOL_EYE_CLOSE, "Sleep",   app_sleep_create,    0x9BB4FF);
         add_tile(s_launcher, 144,  62, 122, 122, LV_SYMBOL_SETTINGS, "Settings", app_settings_create, C_ACC);
         add_tile(s_launcher, 270,  62, 122, 122, LV_SYMBOL_PLAY,     "Steps",    app_steps_create,    0x6BE585);
         add_tile(s_launcher,  18, 192, 122, 122, LV_SYMBOL_EDIT,     "Notes",    app_recorder_create, 0xB18CFF);

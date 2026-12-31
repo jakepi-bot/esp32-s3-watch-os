@@ -55,6 +55,12 @@ bool wd_motor_ready(void);
 void wd_motor_set(uint8_t duty);          /* 0 = off, 255 = full */
 void wd_motor_stop(void);
 void wd_motor_play(wd_haptic_t p);
+/* Silence every buzz except an alarm. Sleep mode holds this on: a nudge at 3 a.m.
+ * is not worth waking for, an alarm is the whole point of going to bed. */
+void wd_motor_set_muted(bool muted);
+bool wd_motor_muted(void);
+/* Plays through the mute - svc_alarm is the only caller that should use it. */
+void wd_motor_play_urgent(wd_haptic_t p);
 /* Buzz strength, 0..100 (%). Maps to 80..255 of LEDC duty, so 100 is stronger than
  * the old fixed 190-210 and 0 is a light tick rather than silence. */
 void wd_motor_set_level(uint8_t pct);        /* non-blocking pattern */
@@ -64,6 +70,8 @@ void wd_motor_set_level(uint8_t pct);        /* non-blocking pattern */
 
 bool wd_touch_probe_init(i2c_master_bus_handle_t bus);
 int  wd_touch_probe(int *x, int *y);   /* returns point count, -1 on bus error */
+int  wd_touch_power_mode(void);        /* 0xA5: 0 active, 1 monitor, 2 standby, 3 hibernate */
+bool wd_touch_set_int_mode(void);       /* 0xA4=1: assert INT on touch, in monitor mode too */
 
 #ifdef __cplusplus
 }

@@ -42,6 +42,8 @@ static volatile int s_retries;
 static char s_want_ssid[33];
 static char s_want_pass[65];
 static volatile bool s_want_valid;
+/* Last time something actually wanted the network; see the watchdog in coex_guard_cb. */
+static volatile int64_t s_wifi_use_us;
 static esp_timer_handle_t s_retry_timer;
 static volatile bool s_connected;
 static char s_ip[16] = "0.0.0.0";
@@ -207,6 +209,7 @@ static void event_cb(void *arg, esp_event_base_t base, int32_t id, void *data)
             ESP_LOGI(TAG, "saved credentials for %s", s_want_ssid);
         }
         ESP_LOGI(TAG, "got ip %s", s_ip);
+        wd_conn_wifi_note_use();   /* a fresh association gets its full window */
     }
 }
 
@@ -273,6 +276,11 @@ esp_err_t wd_conn_wifi_set_enabled(bool on)
         err = esp_wifi_start();
         if (err == ESP_OK) {
             s_wifi_on = true;
+            /* Deliberately NOT refreshing s_wifi_use_us here: the rejoin retry calls this
+             * every few seconds while an AP is unreachable, and each refresh would restart
+             * the idle window, so the watchdog would never fire on exactly the condition it
+             * exists for. Intent is recorded by the callers that mean it - a user toggle, an
+             * upload, or a successful association. */
             /* Modem sleep keeps the association but the AP stops answering for us:
              * the watch still reports an IP while every connect() times out. */
             esp_wifi_set_ps(WIFI_PS_NONE);
@@ -545,9 +553,27 @@ void wd_conn_coex_yield_to_bt(void)
     }
 }
 
+/* Wi-Fi left running is not a small leak: the driver holds APB_FREQ_MAX while the
+ * station is up, and under that lock light sleep cannot be entered at all. Measured on
+ * this board: 58% of wall time at 80 MHz with the APB clock on, and the battery trace
+ * at -195 mV/h - about ten times the idle figure the other subsystems predict. One
+ * upload path that returns early is enough to leave it up for days, so no caller is
+ * trusted to switch it off: an idle station switches itself off. */
+#define WIFI_IDLE_OFF_US (150LL * 1000 * 1000)
+
+void wd_conn_wifi_note_use(void) { s_wifi_use_us = esp_timer_get_time(); }
+
 static void coex_guard_cb(void *arg)
 {
     (void)arg;
+    if (s_wifi_on && !s_scanning &&
+        esp_timer_get_time() - s_wifi_use_us > WIFI_IDLE_OFF_US) {
+        ESP_LOGI(TAG, "wifi idle, stopping the station");
+        wd_conn_wifi_set_enabled(false);
+        g_settings.wifi_on = false;   /* and not back on at the next boot */
+        settings_save();
+        return;
+    }
     if (s_scanning) {
         return;
     }

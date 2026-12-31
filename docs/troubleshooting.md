@@ -57,23 +57,24 @@ Settings → Hermes notes: the address must be `http://<computer-LAN-ip>:8766`. 
 never works — the watch is a different machine.
 
 **`unauthorized` (or the note never appears) on upload.**
-The token on the watch does not match the plugin's. Print it with `hermes watch token` and
-retype it. If you ran `hermes watch rotate-token`, the watch must be updated too.
+The token on the watch does not match Hermes Murmur's. Print it with `hermes murmur token` and
+retype it. If you ran `hermes murmur rotate-token`, the watch must be updated too.
 
 **`connection refused`.**
-Nothing is listening. `hermes watch status` — if it says *not listening*, start it with
-`hermes watch serve` or restart the gateway. A firewall on the computer may also block
+Nothing is listening. `hermes murmur status` — if it says *not listening*, start it with
+`hermes murmur serve` or restart the gateway. A firewall on the computer may also block
 port 8766; allow it on the LAN only.
 
-**The memo uploads but no note appears.**
-Check the transcript: `hermes watch status` shows the folder. If the folder is not the
-vault you expected, set it with `hermes config set plugins.hermes-watch.obsidian_dir ...`.
-Memos that failed are marked and can be retried with `hermes watch reprocess` after fixing
-the model, key or path.
+**The memo uploads but no journal entry appears.**
+Check `hermes murmur status` for pending clips and the journal folder. If the folder is not
+the vault you expected, set it with `hermes config set plugins.hermes-murmur.vault_dir ...`.
+Clips that failed are listed in status and can be retried with `hermes murmur process` after
+fixing the model, key or path. Journal entries are built on the schedule (`hermes murmur
+journal` builds whatever is due now).
 
 **Speech-to-text returns nothing.**
 Local whisper needs the model file downloaded on first use; a cloud provider needs its key
-in `~/.hermes/.env`. `hermes watch test some.wav` runs one file through the whole pipeline
+in `~/.hermes/.env`. `hermes murmur test some.wav` runs one file through transcription
 and prints the error verbatim.
 
 ## Step counting

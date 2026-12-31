@@ -16,6 +16,7 @@ void app_timer_create(lv_obj_t *parent);
 void app_timer_test(int secs);
 void app_alarm_create(lv_obj_t *parent);
 void app_steps_create(lv_obj_t *parent);
+void app_sleep_create(lv_obj_t *parent);
 void app_recorder_create(lv_obj_t *parent);
 void app_recorder_rebuild(void);
 void app_recorder_confirm_clear(void);

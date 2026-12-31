@@ -1,163 +1,127 @@
-# The Hermes plugin
+# The voice server — Hermes Murmur
 
-`plugin/hermes-watch` receives the watch's voice memos, transcribes them with the
-speech-to-text your Hermes already has, asks your model for a short summary, and files
-a markdown note in an Obsidian folder you choose.
+The watch no longer bundles its own server plugin. Recordings are received by
+**[Hermes Murmur](https://github.com/jakepi-bot/hermes-murmur)**, a Hermes plugin that
+transcribes them with the speech-to-text your Hermes already has and writes an
+Obsidian voice journal (daily entries, then weekly/monthly/yearly rollups).
+
+The upload contract on the watch side is unchanged: `POST /notes/v1`, multipart WAV,
+`X-Gadget-Token` header, port `8766`.
 
 ## Install
 
 ```bash
-hermes plugins install jakepi-bot/esp32-s3-watch-os/plugin/hermes-watch --enable
-hermes watch status
+hermes plugins install jakepi-bot/hermes-murmur --enable
+hermes murmur status
 ```
 
-If your Hermes cannot install from a subdirectory, clone and drop it in place:
+Restart the gateway if it was already running (`hermes gateway restart`).
+
+## Migration from the old bundled plugin
+
+The old `hermes-watch` plugin that used to live in this repo's `plugin/hermes-watch/`
+is retired — it used the same port (8766) and would clash with Hermes Murmur.
 
 ```bash
-git clone https://github.com/jakepi-bot/esp32-s3-watch-os.git ~/src/watch-os
-cp -r ~/src/watch-os/plugin/hermes-watch ~/.hermes/plugins/
-hermes plugins enable hermes-watch
+hermes plugins remove hermes-watch
+hermes plugins install jakepi-bot/hermes-murmur --enable
+hermes murmur status
 ```
 
-Either way, restart the gateway if it was already running (`hermes gateway restart`).
+Then point the watch (Settings → Hermes notes) at
+`http://<your-computer>:8766/notes/v1` with the token from `hermes murmur token`.
+The old tag in git history still has the retired plugin if you need a reference.
 
 ## Setup
 
-Everything has a working default, so setup is optional. Three things are worth knowing:
+Everything has a working default derived from your Hermes install:
 
 ```bash
-hermes watch status      # endpoint, memos folder, models in use
-hermes watch token       # the token to type into the watch
-hermes watch setup       # change the folder and the models
+hermes murmur setup      # interactive: vault folder, models, schedules
+hermes murmur status     # endpoint, pending clips, journal counts
+hermes murmur token      # the token to type into the watch
 ```
 
-The default memo folder is your Obsidian vault if one is found (`~/obsidian`,
-`~/Obsidian`, `~/Documents/Obsidian`), otherwise `~/Memos`. Memos land in a `Memos`
-subfolder of it, with audio in `Memos/attachments/`.
-
-On the watch: **Settings → Hermes notes**, then enter the machine's address and the token. The
-address is `http://<your-computer>:8766` — use the LAN address, not `localhost`, because
-the watch is a different device on the network.
-
-If your Hermes install runs with plugin isolation in `host` mode, `hermes watch ...` is
-not wired into the CLI; ask the agent instead ("set up my watch memos") — the plugin
-exposes `watch_status`, `watch_memos`, `watch_token` and `watch_configure` tools for
-exactly this.
+On the watch: **Settings → Hermes notes**, address `http://<your-computer>:8766`
+(use the LAN address, not `localhost`), then the token.
 
 ## Configuration
 
-All keys live under `plugins.hermes-watch.` in `config.yaml`:
+All keys live under `plugins.hermes-murmur.` in `config.yaml`:
 
 ```bash
-hermes config set plugins.hermes-watch.obsidian_dir ~/obsidian/Memos
-hermes config set plugins.hermes-watch.summary_model gpt-5-mini
+hermes config set plugins.hermes-murmur.vault_dir ~/obsidian/Voice Journal
 ```
 
 | Key | Default | What it does |
 |---|---|---|
-| `obsidian_dir` | your vault + `/Memos` | Where the notes are written |
-| `attachment_subdir` | `attachments` | Subfolder for the WAV files, relative to `obsidian_dir` |
-| `stt_model` | *(Hermes default)* | Speech-to-text model. Empty means "whatever this Hermes uses", e.g. `stt.local.model` |
-| `stt_language` | *auto* | Force a language, e.g. `en` |
-| `summary_model` | *(active model)* | Model for the summary. Empty uses the model Hermes is running |
-| `summary_style` | `bullets` | `bullets`, `prose` or `actions` |
-| `summary_words` | `90` | Soft cap on the summary length |
-| `port` | `8766` | Port the watch uploads to |
-| `host` | `0.0.0.0` | Bind address. Set `127.0.0.1` only if you proxy through something |
-| `auto_start` | `true` | Start the endpoint with the first session |
-| `keep_audio` | `true` | Move the WAV into the vault next to the note |
+| `vault_dir` | your Obsidian vault + `Voice Journal` | Journal root folder |
+| `stt_model` | *(Hermes default)* | Speech-to-text model |
+| `journal_model` | *(active model)* | Model that writes journal entries |
+| `timezone` | host local | IANA timezone for day/week/month boundaries |
+| `daily_time` | `23:30` | When the day closes (HH:MM local) |
+| `weekly_day` | `sun` | Day the week closes |
+| `weekly_time` | `23:45` | Time the week closes |
+| `auto_summaries` | `true` | Write weekly/monthly/yearly rollups |
+| `keep_audio_days` | `3` | Days to keep WAV files (transcripts are kept) |
+| `voice_tone` | empty | Optional style sample for the first-person voice |
+| `port` | `8766` | Upload port |
+| `host` | `0.0.0.0` | Bind address |
+| `stt_language` | empty | Optional language hint |
 
-### About model names
+## Upload contract (unchanged)
 
-Speech-to-text uses Hermes's own transcription path, so `stt_model` is a *provider*
-model name (`base`, `small`, `whisper-1`, `whisper-large-v3`, …) and the provider is
-whatever your install already resolves. Leave it empty and you inherit that.
+```http
+POST /notes/v1
+Content-Type: multipart/form-data
+X-Gadget-Token: <token>
 
-The summary goes through `ctx.llm`, which runs on your active provider with your
-credentials. A `summary_model` override only takes effect if you granted this plugin the
-model-override capability; if it is refused, the plugin says so in the note's log and
-falls back to the active model rather than failing.
-
-If your Hermes has no speech-to-text at all, point the plugin at an OpenAI-compatible
-endpoint instead:
-
-```bash
-export WATCH_STT_URL=https://api.openai.com/v1/audio/transcriptions
-export WATCH_STT_API_KEY=sk-...        # in ~/.hermes/.env, not in config.yaml
+audio             recording.wav (16 kHz mono RIFF/WAVE, up to 16 MB)
+device_id         e.g. ticlisten or watch-a1b2c3
+recorded_at       ISO-8601, device clock
+duration_seconds  integer seconds
+kind              optional, ignored
 ```
 
-## What a note looks like
-
-```markdown
----
-created: 2026-12-10 15:49
-source: watch (watch-a1b2c3)
-duration: 20s
-tags: [memo, voice]
----
-
-# Dentist and stamps
-
-- Call the dentist tomorrow at 9
-- Buy stamps at the post office
-
-![[attachments/2026-12-10 1549 watch-9f2c11.wav]]
-
-## Transcript
-
-Remind me to call the dentist tomorrow at nine and buy stamps.
-```
-
-The transcript is the model's output verbatim; the summary is the one place the LLM
-paraphrases. Numbers, names and dates are kept as spoken — the prompt asks for that
-explicitly.
+Responses: `202`, `401` bad token, `415` not a WAV, `413` too large.
+`GET /health` returns `{"status":"ok","pending":N,...}`.
 
 ## Running the endpoint as a service
 
-The endpoint starts with your first Hermes session, which stops when Hermes does. To
-have it always listening, run it under your init system:
-
 ```bash
-hermes watch service systemd   > ~/.config/systemd/user/watch-memos.service
+hermes murmur service systemd > ~/.config/systemd/user/hermes-murmur.service
 systemctl --user daemon-reload
-systemctl --user enable --now watch-memos
+systemctl --user enable --now hermes-murmur
 ```
 
-`hermes watch service launchd` and `hermes watch service windows` print the equivalents.
-Only one process can serve the port: if Hermes is already listening, a second `serve`
-exits quietly and leaves the first one working.
+`hermes murmur service launchd` and `hermes murmur service windows` print the
+equivalents.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `hermes watch status` | Listening?, port, queue depth, folder, models |
-| `hermes watch token` | Print the device token |
-| `hermes watch rotate-token` | New token; update the watch afterwards |
-| `hermes watch setup` | Interactive: folder, STT model, summary model |
-| `hermes watch serve` | Foreground server (for systemd/launchd/Task Scheduler) |
-| `hermes watch test FILE.wav` | Push a file through the whole pipeline |
-| `hermes watch reprocess` | Retry memos that failed after you fix a model or path |
+| `hermes murmur status` | Listening?, port, pending clips, settings |
+| `hermes murmur token` | Print the device token |
+| `hermes murmur rotate-token` | New token; update the watch afterwards |
+| `hermes murmur setup` | Interactive setup |
+| `hermes murmur serve` | Foreground server (for systemd/launchd/Task Scheduler) |
+| `hermes murmur process` | Transcribe clips waiting in the inbox |
+| `hermes murmur journal` | Build whatever is due now |
+| `hermes murmur journal --date D` | Regenerate one local date and its rollups |
+| `hermes murmur journal --rebuild` | Regenerate all dailies and rollups |
+| `hermes murmur test FILE.wav` | Push one WAV through transcription |
 
 ## Security and privacy
 
 - The **device token** is generated on first start, stored `0600` in the plugin's data
-  directory, and compared in constant time. Rotate it with `hermes watch rotate-token`.
-- The endpoint accepts only `POST /notes/v1` with a RIFF/WAVE body under 16 MB. Anything
-  else is refused before it touches the disk.
+  directory, and compared in constant time.
+- The endpoint accepts only `POST /notes/v1` with a RIFF/WAVE body under 16 MB.
 - **Audio goes to your configured speech-to-text provider.** With local faster-whisper
-  that is your machine. With a cloud provider that is that provider — the same
-  trade-off as sending a voice message in chat.
-- The summary prompt carries the transcript, not your Hermes memory or session.
-- Nothing is uploaded anywhere else. The notes are plain files in your vault.
+  that is your machine; with a cloud provider that is that provider.
+- Nothing is uploaded anywhere else. The journal is plain files in your vault.
 
 ## Tests
 
-```bash
-python3 tests/test_plugin.py     # or: pytest tests/test_plugin.py
-```
-
-Four tests, no network: token and WAV guards over real HTTP, a full memo-to-note run with
-the transcriber stubbed, a failure that must still file the audio, and settings defaults
-when there is no config at all. `tests/live_check.py` is the maintainer's manual check
-against a real speech file and a real STT backend.
+The Hermes Murmur repo has its own test suite (`python3 -m unittest discover -s tests`);
+see [hermes-murmur](https://github.com/jakepi-bot/hermes-murmur).

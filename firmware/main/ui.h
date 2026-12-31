@@ -19,6 +19,7 @@ void ui_refresh_app(void);
 void ui_open_app(void (*create)(lv_obj_t *parent));
 void ui_dump(void);
 void ui_toast(const char *msg);
+void ui_toast_for(const char *msg, uint32_t ms);
 /* Pairing: show the six-digit code, and for numeric comparison wait for a tap.
  * Safe to call from the BLE host task. */
 void ui_pair_prompt(uint16_t conn, uint32_t passcode, bool need_confirm);

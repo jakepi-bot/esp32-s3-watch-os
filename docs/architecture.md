@@ -35,7 +35,7 @@ that nothing blocking happens in the LVGL task.
 | `rec` | 5 | 4 KB | I2S capture → ADPCM → SD card |
 | `recsync` | 4 | 12 KB | Multipart POST to Hermes |
 | `wifi_scan` | 3 | 4 KB | Network scans, off the UI thread |
-| `steps` | 3 | 4 KB | 40 Hz IMU reads, detector, history |
+| `steps` | 3 | 4 KB | IMU reads, step detector, motion wake, sleep epoch feed |
 | `sntp` | 3 | 4 KB | NTP when Wi-Fi is up |
 
 ANCS runs on the NimBLE host task. Nothing that allocates or blocks for more than a few
@@ -84,6 +84,12 @@ That structure exists because of measurements, not theory — a 400 ms baseline 
 step instead of removing gravity, and single-sample crossing missed most steps. Daily and
 7-day history live in NVS.
 
+The same task drives two more things from the same samples: **motion wake** (see Power)
+and the **sleep tracker** (`svc_sleep.c`), which accumulates activity into one-minute
+epochs and scores them with Cole–Kripke actigraphy. The task samples at 40 Hz while the
+screen is lit and 20 Hz while it is dark; the sample is only processed when the sensor
+value changed, so a 21 Hz sensor polled at 40 Hz does not double-count.
+
 ## Notifications (`svc_ancs.c`)
 
 NimBLE peripheral with the ANCS client: the watch is a peripheral to iOS and a client of
@@ -99,13 +105,30 @@ during scans and joins, `ESP_COEX_PREFER_WIFI` is set while Wi-Fi is active, and
 station restarts only after five minutes offline so a failure stays visible instead of
 flapping. The last disconnect reason is kept and shown in Settings.
 
-## Power (`main.c`)
+## Power (`main.c`, `pwr_log.c`)
 
-- `esp_pm_configure()` with dynamic frequency scaling, 80–240 MHz.
-- Bluetooth modem sleep stays **off**: enabling it tripped the task watchdog on CPU 1.
-- The screen sleeps on a timer, and the panel is fully powered down, not just dimmed.
-- Wake sources: touch, the power key, the IMU (raise-to-wake, adjustable sensitivity).
+- `esp_pm_configure()` with dynamic frequency scaling 80–240 MHz and **automatic light
+  sleep**; the main loop runs at 150 ms with the screen lit and 500 ms dark, the IMU
+  sampling drops to 20 Hz dark, and the BLE link parameters follow the panel
+  (`svc_ancs.c` asks for a long interval and latency while the screen is dark, short
+  while it is lit).
+- Bluetooth modem sleep is **on** (`BT_CTRL_MODEM_SLEEP`, mode 1, main-XTAL low-power
+  clock) — off, the controller held `APB_FREQ_MAX` for as long as it was initialised.
+- Screen-off is real: LVGL's refresh timer pauses, the touch indev timers pause, and
+  `SLPIN (0x10)` goes to the panel; waking sends `SLPOUT (0x11)` and ramps brightness.
+- Wake sources: touch, the power key, the BOOT button, and **motion wake** — the
+  touch-INT and BOOT pins are latched by falling-edge GPIO interrupts so a short tap is
+  never missed. Motion wake follows InfiniTime's raise detector: the last 200 ms window
+  must be gravity alone (low variance on all axes) and the gravity vector must have
+  turned at least the configured angle since the last quiet window. Walking never leaves
+  a quiet window, so no step-counter gate is involved. Settings → Wake sensitivity sets
+  the angle in degrees.
+- Sleep mode (`svc_night.c`) ignores touch and motion, mutes the motor, and leaves the
+  chain awake only for the alarm; BOOT is the only exit.
 - Slow advertising after two minutes unlinked removes the largest idle current draw.
+- `pwr_log.c` keeps the per-minute battery trace (voltage, screen, radio, sleep duty) that
+  `power`, `pwrlog` and `pwrsum` read over the console — the battery is measured by
+  voltage slope, because the PMU has no current ADC.
 
 ## Memory
 

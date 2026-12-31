@@ -5,6 +5,7 @@
 #include "bsp/esp-bsp.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
+#include "esp_heap_caps.h"
 #include "es7210_adc.h"
 #include "es8311_codec.h"
 #include "freertos/FreeRTOS.h"
@@ -34,6 +35,15 @@ static const audio_codec_if_t *s_mic_if, *s_spk_if;
 static const audio_codec_gpio_if_t *s_gpio_if;
 static esp_codec_dev_handle_t s_mic, s_spk;
 static bool s_inited, s_mic_open, s_spk_open;
+
+/* Every failure after the channel exists has to release it. A leaked channel does
+ * not fail loudly later - it makes every subsequent attempt report "no available
+ * channel found" until the watch is rebooted, which reads as a dead microphone. */
+static void audio_drop_channels(void)
+{
+    if (s_rx) { i2s_del_channel(s_rx); s_rx = NULL; }
+    if (s_tx) { i2s_del_channel(s_tx); s_tx = NULL; }
+}
 static uint32_t s_spk_rate;
 
 /* the std and tdm gpio structs are distinct types with the same first members */
@@ -53,19 +63,6 @@ bool wd_audio_init(void)
 
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.auto_clear = true;
-    /* DMA descriptors live in internal DMA RAM, which is tight with Wi-Fi + BLE +
-     * the panel buffer. The default 6x240 needs a bigger allocation than the
-     * codec's slot reconfig can find, and IDF panics on that failure path. */
-    chan.dma_desc_num = 4;
-    chan.dma_frame_num = 128;
-    if (i2s_new_channel(&chan, &s_tx, &s_rx) != ESP_OK) {
-        ESP_LOGE(TAG, "i2s_new_channel failed");
-        return false;
-    }
-
-    /* The TX channel is created but NOT configured or enabled here: playback is the
-     * only thing that needs it, and leaving it out of the mic path is what keeps a
-     * recording from touching it. wd_audio_spk_open_at() brings it up on demand. */
 
     /* capture: the ES7210 presents four TDM slots */
     i2s_tdm_config_t rx = {
@@ -79,13 +76,48 @@ bool wd_audio_init(void)
     rx.slot_cfg.total_slot = WD_AUDIO_TDM_CH;
     FILL_GPIO(rx.gpio_cfg);
     rx.gpio_cfg.dout = I2S_GPIO_UNUSED;
-    if (i2s_channel_init_tdm_mode(s_rx, &rx) != ESP_OK) {
-        ESP_LOGE(TAG, "rx tdm init failed");
+
+    /* DMA descriptors come from internal DMA-capable RAM, and by the time someone
+     * presses record that RAM is already carrying the panel's QSPI buffers, BLE and
+     * (sometimes) Wi-Fi. A 4x128 ring does not always fit: allocation fails and the
+     * microphone is simply unavailable for the rest of the boot. Walk down to
+     * smaller rings instead of giving up, and release the channel on every failure -
+     * leaking it is what turns one failed attempt into "no available channel found"
+     * until the next reboot. */
+    static const struct { uint8_t desc; uint16_t frame; } tries[] = {
+        { 4, 128 }, { 2, 128 }, { 2, 64 }, { 1, 64 },
+    };
+    bool got_rx = false;
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
+        chan.dma_desc_num = tries[i].desc;
+        chan.dma_frame_num = tries[i].frame;
+        if (i2s_new_channel(&chan, &s_tx, &s_rx) != ESP_OK) {
+            ESP_LOGE(TAG, "i2s_new_channel failed");
+            return false;
+        }
+        if (i2s_channel_init_tdm_mode(s_rx, &rx) == ESP_OK) {
+            got_rx = true;
+            break;
+        }
+        ESP_LOGW(TAG, "rx tdm init failed at %ux%u (dma free %u, largest %u)",
+                 tries[i].desc, tries[i].frame,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (s_rx) { i2s_del_channel(s_rx); s_rx = NULL; }
+        if (s_tx) { i2s_del_channel(s_tx); s_tx = NULL; }
+    }
+    if (!got_rx) {
+        ESP_LOGE(TAG, "no dma ring fits");
         return false;
     }
 
+    /* The TX channel is created but NOT configured or enabled here: playback is the
+     * only thing that needs it, and leaving it out of the mic path is what keeps a
+     * recording from touching it. wd_audio_spk_open_at() brings it up on demand. */
+
     if (i2s_channel_enable(s_rx) != ESP_OK) {
         ESP_LOGE(TAG, "rx enable failed");
+        audio_drop_channels();
         return false;
     }
 
@@ -97,6 +129,7 @@ bool wd_audio_init(void)
     s_mic_data = audio_codec_new_i2s_data(&i2s_cfg);
     if (!s_mic_data) {
         ESP_LOGE(TAG, "mic data if failed");
+        audio_drop_channels();
         return false;
     }
 
@@ -106,6 +139,7 @@ bool wd_audio_init(void)
     }
     if (!bus) {
         ESP_LOGE(TAG, "no i2c bus");
+        audio_drop_channels();
         return false;
     }
 
@@ -122,6 +156,7 @@ bool wd_audio_init(void)
     s_mic_if = s_mic_ctrl ? es7210_codec_new(&mic_cfg) : NULL;
     if (!s_mic_if) {
         ESP_LOGE(TAG, "es7210 if failed");
+        audio_drop_channels();
         return false;
     }
     esp_codec_dev_cfg_t mic_dev = {

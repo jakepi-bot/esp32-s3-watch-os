@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "apps.h"
 #include "settings.h"
+#include "svc_night.h"
 #include "svc_notif.h"
 #include "svc_time.h"
 #include "ui.h"
@@ -195,8 +196,8 @@ static void detail_open(int idx)
 
     lv_obj_t *d = lv_obj_create(s_page);
     lv_obj_remove_style_all(d);
-    lv_obj_set_size(d, 378, 380);
-    lv_obj_set_pos(d, 16, 84);
+    lv_obj_set_size(d, 378, 288);
+    lv_obj_set_pos(d, 16, 176);
     lv_obj_set_style_radius(d, 20, 0);
     lv_obj_set_style_bg_color(d, lv_color_hex(C_TILE), 0);
     lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
@@ -409,6 +410,98 @@ static void back_cb(lv_event_t *e)
     ui_back();
 }
 
+static void night_cb(lv_event_t *e)
+{
+    (void)e;
+    svc_night_enter();
+}
+
+/* The vibration chip is a switch, so it has to look like one: the icon reads
+ * muted and the whole chip goes grey when it is off, without opening anything. */
+static lv_obj_t *s_vib_icon, *s_vib_lbl;
+
+static void vib_style(void)
+{
+    bool on = g_settings.vibe_on;
+    if (s_vib_icon) {
+        lv_label_set_text(s_vib_icon, on ? LV_SYMBOL_BELL : LV_SYMBOL_MUTE);
+        lv_obj_set_style_text_color(s_vib_icon, lv_color_hex(on ? 0x7FE3A0 : 0x4A4F57), 0);
+    }
+    if (s_vib_lbl) {
+        lv_obj_set_style_text_color(s_vib_lbl, lv_color_hex(on ? C_FG : C_DIM), 0);
+    }
+}
+
+static void vib_cb(lv_event_t *e)
+{
+    (void)e;
+    g_settings.vibe_on = !g_settings.vibe_on;
+    settings_save();
+    vib_style();
+    if (g_settings.vibe_on) {
+        wd_motor_play(WD_HAPTIC_TAP);    /* the answer to "is it on now?" */
+    }
+}
+
+/* Quick settings live between the header and the list. Two chips, side by side
+ * and thumb-sized: the whole point is hitting them without aiming. */
+#define CHIP_H 84
+static lv_obj_t *make_chip(lv_obj_t *row, int x, const char *icon, const char *text,
+                           lv_event_cb_t cb)
+{
+    lv_obj_t *b = lv_obj_create(row);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_size(b, 183, CHIP_H);
+    lv_obj_set_pos(b, x, 0);
+    lv_obj_set_style_radius(b, 26, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(C_TILE), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *i = lv_label_create(b);
+    lv_obj_set_style_text_font(i, &lv_font_montserrat_24, 0);
+    lv_label_set_text(i, icon);
+    lv_obj_set_pos(i, 20, 28);
+
+    lv_obj_t *l = lv_label_create(b);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+    lv_label_set_text(l, text);
+    lv_obj_set_pos(l, 58, 31);
+
+    lv_obj_set_user_data(b, i);
+    return b;
+}
+
+static void build_quick_settings(lv_obj_t *parent)
+{
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, 378, CHIP_H);
+    /* Below the back button, not under it: the row used to start at y=80 while back
+     * ends at y=90, and the row is built afterwards, so it drew over the bottom of the
+     * button and took its taps. Nothing may overlap back's 64 px circle. */
+    lv_obj_set_pos(row, 16, 100);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* Sleep on the right, vibrate on the left: the left chip sits directly beneath the
+     * back button, and a mode that darkens the watch is the last thing a thumb reaching
+     * for back should land on. */
+    lv_obj_t *slp = make_chip(row, 195, LV_SYMBOL_EYE_CLOSE, "Sleep", night_cb);
+    lv_obj_t *ic = lv_obj_get_user_data(slp);
+    lv_obj_set_style_text_color(ic, lv_color_hex(0x9BB4FF), 0);
+    /* The Vibrate chip gets its label colour from vib_style(); without one the Sleep
+     * label falls back to the theme default and renders at background contrast, which
+     * reads as a blank button. */
+    lv_obj_set_style_text_color(lv_obj_get_child(slp, 1), lv_color_hex(C_FG), 0);
+
+    lv_obj_t *vib = make_chip(row, 0, LV_SYMBOL_BELL, "Vibrate", vib_cb);
+    s_vib_icon = lv_obj_get_user_data(vib);
+    /* the label sits next to the icon; keep both so the state can be repainted */
+    s_vib_lbl = lv_obj_get_child(vib, 1);
+    vib_style();
+}
+
 static void notif_on_delete(lv_event_t *e)
 {
     if (lv_event_get_target_obj(e) != s_page) {
@@ -468,10 +561,12 @@ void app_notif_create(lv_obj_t *parent)
         lv_obj_center(cl);
     }
 
+    build_quick_settings(parent);
+
     s_list = lv_obj_create(parent);
     lv_obj_remove_style_all(s_list);
-    lv_obj_set_size(s_list, 378, 380);
-    lv_obj_set_pos(s_list, 16, 84);
+    lv_obj_set_size(s_list, 378, 272);
+    lv_obj_set_pos(s_list, 16, 192);
     lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, 0);
     lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_AUTO);

@@ -2,6 +2,8 @@
  * and upload. All I2S/codec handling lives in svc_audio. */
 #include <dirent.h>
 #include <math.h>
+#include <stdarg.h>
+#include "esp_pm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +48,39 @@ static volatile uint32_t s_seconds;
 static FILE *s_file;
 static uint32_t s_data_bytes;
 static char s_cur_name[WD_REC_NAME_MAX];
+
+/* Light sleep stops the I2S DMA and the card writes, and the recorder runs on
+ * deadlines the PM framework cannot see. The lock lives here, not in the main loop,
+ * because a stall there would also stop the code that would release it. */
+static esp_pm_lock_handle_t s_rec_lock;
+
+static void rec_lock(bool on)
+{
+    if (!s_rec_lock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "rec", &s_rec_lock) != ESP_OK) {
+        ESP_LOGW(TAG, "no pm lock, recording is exposed to light sleep");
+        return;
+    }
+    if (on) {
+        esp_pm_lock_acquire(s_rec_lock);
+    } else {
+        esp_pm_lock_release(s_rec_lock);
+    }
+}
+
+/* Events go to the card because a recording that dies takes the console with it. */
+static void rec_event(const char *fmt, ...)
+{
+    FILE *f = fopen("/sdcard/rec.log", "a");
+    if (!f) {
+        return;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
 static char s_err[192];
 
 /* Files already on the card are PCM16 from before the switch, so everything that
@@ -199,6 +234,7 @@ static void rec_task(void *arg)
      * scale; drop roughly 200 ms so the file does not start with a pop */
     int warmup = 6;
     ESP_LOGI(TAG, "recording to %s", s_cur_name);
+    rec_event("start %s", s_cur_name);
     while (s_active) {
         int got = wd_audio_read(buf, CHUNK);
         if (warmup > 0) {
@@ -239,8 +275,14 @@ static void rec_task(void *arg)
             }
         }
     }
+    /* the loop can only end early on a write failure: a user stop clears s_active */
+    bool early = s_active;
     free(blocks);
     free(buf);
+    if (early) {
+        rec_event("abort %s s=%u bytes=%u (sd write failed)",
+                  s_cur_name, (unsigned)s_seconds, (unsigned)s_data_bytes);
+    }
     s_active = false;
     s_task = NULL;
     vTaskDelete(NULL);
@@ -288,12 +330,17 @@ esp_err_t wd_rec_start(void)
     s_samples = 0;
     s_seconds = 0;
     s_active = true;
+    rec_lock(true);
     if (xTaskCreate(rec_task, "rec", 4096, NULL, 5, &s_task) != pdPASS) {
+        rec_lock(false);
         s_active = false;
         fclose(s_file);
         s_file = NULL;
         return ESP_ERR_NO_MEM;
     }
+    /* A previous failure or a mic level report used to linger here and be printed as
+     * an error by the next listing, which made a clean recording look broken. */
+    s_err[0] = 0;
     return ESP_OK;
 }
 
@@ -342,6 +389,11 @@ esp_err_t wd_rec_stop(void)
     ESP_LOGI(TAG, "stopped: %u s, %u samples, %u bytes adpcm%s", (unsigned)s_seconds,
              (unsigned)s_samples, (unsigned)s_data_bytes,
              too_short ? " (discarded, too short)" : "");
+    /* Paired with the "start" line rec_task writes, so a file with a start and no
+     * stop is a crash rather than a stop nobody noticed. */
+    rec_event("stop %s s=%u bytes=%u%s", s_cur_name, (unsigned)s_seconds,
+              (unsigned)s_data_bytes, too_short ? " (discarded)" : "");
+    rec_lock(false);
     return too_short ? ESP_ERR_INVALID_SIZE : ESP_OK;
 }
 
@@ -707,6 +759,7 @@ wd_up_result_t wd_rec_upload(const char *name)
     }
     int total = (int)rec_mp_total(hl, size, tl);
 
+    wd_conn_wifi_note_use();   /* keep the idle watchdog off this transfer */
     esp_http_client_config_t cfg = {
         .url = g_settings.hermes_url,
         .method = HTTP_METHOD_POST,

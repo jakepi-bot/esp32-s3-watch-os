@@ -18,6 +18,11 @@ void wd_ancs_forget_peer(void);
 /* Answer a numeric-comparison prompt shown by ui_pair_prompt(). */
 void wd_ancs_passkey_answer(bool accept);       /* drop the connected peer's key only */
 void      wd_ancs_adv_pause(bool pause);   /* yield the radio to a Wi-Fi scan */
+/* Link parameters are the largest idle cost left on this board: a connected link at
+ * 30-50 ms with no slave latency wakes the radio more than twenty times a second, all
+ * day, for a watch whose screen is dark. */
+void wd_ancs_set_power_saver(bool on);
+void wd_ancs_link_params(int *itvl_ms, int *latency, int *timeout_ms);
 bool      wd_ancs_running(void);
 bool      wd_ancs_connected(void);
 bool      wd_ancs_encrypted(void);

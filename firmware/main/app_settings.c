@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "apps.h"
 #include "settings.h"
+#include "svc_steps.h"
 #include "svc_ancs.h"
 #include "svc_conn.h"
 #include "ui.h"
@@ -137,6 +138,9 @@ static void wifi_cb(lv_event_t *e)
     bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     g_settings.wifi_on = on;
     settings_save();
+    if (on) {
+        wd_conn_wifi_note_use();   /* a hand on the switch is the request */
+    }
     esp_err_t err = wd_conn_wifi_set_enabled(on);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "wifi switch failed: %s", esp_err_to_name(err));
@@ -248,7 +252,7 @@ static void sens_cb(lv_event_t *e)
     int v = (int)lv_slider_get_value(sl);
     g_settings.wake_sens = (uint8_t)v;
     if (s_sens_val) {
-        lv_label_set_text_fmt(s_sens_val, "%d%%", v);
+        lv_label_set_text_fmt(s_sens_val, "%d\xc2\xb0", wd_motion_wake_degrees());
     }
 }
 
@@ -411,12 +415,13 @@ static void build_main(lv_obj_t *p)
     }
     y += 92;
 
-    /* wake sensitivity: 100% = wakes on the slightest move, 0% = a deliberate turn */
+    /* the number shown is the wrist rotation this setting ignores: 60 deg is a
+     * deliberate turn, 15 deg is almost any movement */
     row_label(sc, "Wake sensitivity", y, false);
     s_sens_val = lv_label_create(sc);
     lv_obj_set_style_text_font(s_sens_val, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_sens_val, lv_color_hex(C_FG), 0);
-    lv_label_set_text_fmt(s_sens_val, "%d%%", g_settings.wake_sens);
+    lv_label_set_text_fmt(s_sens_val, "%d\xc2\xb0", wd_motion_wake_degrees());
     lv_obj_align(s_sens_val, LV_ALIGN_TOP_RIGHT, -28, y + 26);
     {
         lv_obj_t *ss = lv_slider_create(sc);
@@ -603,6 +608,7 @@ static void scan_cb(lv_event_t *e)
     if (!wd_conn_wifi_enabled()) {
         g_settings.wifi_on = true;
         settings_save();
+        wd_conn_wifi_note_use();
         wd_conn_wifi_set_enabled(true);
     }
     wd_conn_scan_start();

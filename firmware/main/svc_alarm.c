@@ -35,7 +35,7 @@ static void ring_cb(void *arg)
         return;
     }
     if (g_settings.vibe_on) {
-        wd_motor_play(WD_HAPTIC_LONG);
+        wd_motor_play_urgent(WD_HAPTIC_LONG);
     }
 }
 
@@ -57,7 +57,7 @@ static void fire(void)
     ESP_LOGI(TAG, "ringing %02u:%02u, vibe=%d", g_settings.alarm_hh, g_settings.alarm_mm,
              g_settings.vibe_on);
     if (g_settings.vibe_on) {
-        wd_motor_play(WD_HAPTIC_LONG);
+        wd_motor_play_urgent(WD_HAPTIC_LONG);
     }
     if (s_ring) {
         esp_timer_start_periodic(s_ring, 2500ULL * 1000);

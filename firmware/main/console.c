@@ -13,16 +13,20 @@
 #include "freertos/task.h"
 #include "esp_console.h"
 #include "svc_alarm.h"
+#include "svc_night.h"
+#include "svc_sleep.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_private/pm_impl.h"
 #include "sdkconfig.h"
 #include "apps.h"
 #include "settings.h"
 #include "svc_ancs.h"
 #include "svc_time.h"
 #include "pwr_log.h"
-#include "esp_pm.h"
+#include "esp_timer.h"
 #include "esp_private/esp_clk.h"
 #include "svc_gatt.h"
 #include "svc_conn.h"
@@ -139,6 +143,108 @@ static int cmd_notif(int argc, char **argv)
     }
     printf("bad args\n");
     return 1;
+}
+
+/* Bench hook for the sleep tests: the panel timeout is 30 s, which is 30 s too long
+ * for a suite that has to prove SLPIN entering and leaving. */
+static int cmd_screen(int argc, char **argv)
+{
+    extern volatile bool g_screen_on, g_panel_asleep, g_sleep_request, g_wake_request;
+    const char *what = argc > 1 ? argv[1] : "state";
+    if (strcmp(what, "off") == 0) {
+        g_sleep_request = true;
+    } else if (strcmp(what, "on") == 0) {
+        g_wake_request = true;
+    }
+    /* The request is consumed by the main loop, which may be asleep in light sleep;
+     * wait for the state to land rather than reporting a stale flag. */
+    bool want = strcmp(what, "on") == 0;
+    if (strcmp(what, "on") == 0 || strcmp(what, "off") == 0) {
+        for (int i = 0; i < 40 && (bool)g_screen_on != want; i++) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+    printf("screen=%d slpin=%d\n", (int)g_screen_on, (int)g_panel_asleep);
+    return 0;
+}
+
+/* One command that answers "why is it drawing current": the PM contract, what the
+ * panel and touch think they are doing, the radio's state, and every active PM lock.
+ * A leaked NO_LIGHT_SLEEP lock is invisible from anywhere else and costs ~50 mA. */
+static int cmd_boost(int argc, char **argv)
+{
+    extern volatile bool g_boost_gate;
+    if (argc > 1) {
+        g_boost_gate = strcmp(argv[1], "off") != 0;   /* anything but "off" = on */
+    }
+    printf("boost gate %s (GPIO13 follows the panel sleep)\n",
+           g_boost_gate ? "ON" : "OFF - rail always on");
+    return 0;
+}
+
+static int cmd_phase(int argc, char **argv)
+{
+    if (argc > 2 && strcmp(argv[1], "force") == 0) {
+        int idx = atoi(argv[2]);
+        if (idx < 0 || idx > 3) {
+            printf("phase force: 0..3 (base pm80 btoff pm80+btoff)\n");
+            return 0;
+        }
+        pwr_phase_force(idx);
+        printf("phase forced -> %d\n", idx);
+        return 0;
+    }
+    if (argc > 1) {
+        int m = atoi(argv[1]);
+        pwr_phase_arm(m);
+        printf("phase rig %s: %d battery min per phase, 0=base 1=pm80 2=btoff 3=both\n",
+               m ? "ARMED" : "disarmed", pwr_phase_min_per());
+        return 0;
+    }
+    printf("phase: min_per=%d current=%d\n", pwr_phase_min_per(), pwr_phase_idx());
+    return 0;
+}
+
+static int cmd_power(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    esp_pm_config_t c = {0};
+    esp_pm_get_configuration(&c);
+    extern volatile bool g_screen_on, g_panel_asleep;
+    printf("pm: max=%dMHz min=%dMHz light_sleep=%d\n", c.max_freq_mhz, c.min_freq_mhz,
+           (int)c.light_sleep_enable);
+    int tm = wd_touch_power_mode();
+    /* tp_int high means no finger: the wake path reads it while the panel is dark, so
+     * a line stuck low is a screen that can never stay off and must be visible here. */
+    int tp_int = gpio_get_level(BSP_LCD_TOUCH_INT);
+    printf("panel: screen=%d slpin=%d touch=%s tp_int=%d adv=%dms ble=%s\n", (int)g_screen_on,
+           (int)g_panel_asleep,
+           tm < 0 ? "closed" : (tm == 0 ? "active" : tm == 1 ? "monitor" : tm == 3 ? "hibernate" : "standby"),
+           tp_int, wd_ancs_adv_interval_ms(), wd_ancs_state_name());
+    {
+        int itvl = -1, lat = -1, to = -1;
+        wd_ancs_link_params(&itvl, &lat, &to);
+        printf("link: itvl=%dms lat=%d timeout=%dms\n", itvl, lat, to);
+    }
+    printf("locks:\n");
+    esp_pm_dump_locks(stdout);
+    return 0;
+}
+
+static int cmd_haptics(int argc, char **argv)
+{
+    if (argc >= 2) {
+        if (strcmp(argv[1], "on") == 0) {
+            g_settings.vibe_on = true;
+            settings_save();
+        } else if (strcmp(argv[1], "off") == 0) {
+            g_settings.vibe_on = false;
+            settings_save();
+        }
+    }
+    printf("haptics %s\n", g_settings.vibe_on ? "on" : "off");
+    return 0;
 }
 
 static int cmd_vibe(int argc, char **argv)
@@ -487,6 +593,8 @@ static int cmd_ui(int argc, char **argv)
         ui_open_app(app_timer_create);
     } else if (strcmp(what, "steps") == 0) {
         ui_open_app(app_steps_create);
+    } else if (strcmp(what, "sleep") == 0) {
+        ui_open_app(app_sleep_create);
     } else if (strcmp(what, "sw") == 0) {
         ui_open_app(app_stopwatch_create);
     } else if (strcmp(what, "calc") == 0) {
@@ -537,6 +645,127 @@ static int cmd_ui(int argc, char **argv)
     return 0;
 }
 
+/* The card carries the only evidence that outlives a reboot (boot.log, rec.log), and
+ * reading it used to mean pulling the watch off the cable to get at the file system.
+ * Path is relative to /sdcard and capped: this prints over a 115200 baud console. */
+static int cmd_cat(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("cat <file>: print a file from /sdcard\n");
+        return 0;
+    }
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/%s", argv[1][0] == '/' ? argv[1] + 1 : argv[1]);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        printf("no such file: %s\n", path);
+        return 0;
+    }
+    /* Newest entries are what every question about these logs asks for - a battery
+     * trace is read after the run, a reject log after the wear. Print the LAST 80
+     * lines, not the first, which is what this loop did for weeks while everyone
+     * reasonably assumed a tail. */
+    int keep = 80;
+    char (*ring)[128] = malloc((size_t)keep * sizeof(*ring));
+    if (!ring) {
+        fclose(f);
+        printf("cat: no heap\n");
+        return 0;
+    }
+    int n = 0;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        snprintf(ring[n % keep], sizeof(*ring), "%s", line);
+        n++;
+    }
+    fclose(f);
+    for (int i = n > keep ? n - keep : 0; i < n; i++) {
+        printf("%s", ring[i % keep]);
+    }
+    free(ring);
+    printf("[end %s, %d lines]\n", path, n);
+    return 0;
+}
+
+/* Per-task CPU time. pmstats says the CPU is awake half the night; this says who is
+ * holding it. */
+static int cmd_tasks(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    char *buf = malloc(8192);
+    if (!buf) {
+        return 1;
+    }
+    vTaskGetRunTimeStats(buf);
+    printf("%s\n", buf);
+    free(buf);
+    return 0;
+}
+
+/* Where the CPU actually spends its time, and whether light sleep is being entered at
+ * all. A discharge slope says the watch is using 60-95 mA; only the mode residency says
+ * which of the two things that could mean is true. */
+static int cmd_pmstats(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    esp_pm_impl_dump_stats(stdout);
+    return 0;
+}
+
+/* The card trace, summarised on the device: a day is 150 KB and the console would take
+ * a quarter of an hour to print it, cut off halfway. */
+static int cmd_pwrsum(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    pwr_log_summary();
+    return 0;
+}
+
+/* Flick-to-wake without a wrist: `flick sim` injects the flag the sample task sets,
+ * so the whole chain (detector -> main loop -> panel) is testable from the console. */
+static int cmd_flick(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "stats") == 0) {
+        if (argc > 2 && strcmp(argv[2], "reset") == 0) {
+            wd_motion_wake_stats_reset();
+            printf("flick stats reset\n");
+            return 0;
+        }
+        uint32_t samp, fire, arm, rq, rw, rs, b4, b6, b8;
+        int mx, last, walking;
+        wd_motion_wake_stats(&samp, &fire, &arm, &rq, &rw, &rs, &b4, &b6, &b8, &mx, &last,
+                             &walking);
+        printf("flick stats: samp=%u fire=%u arm=%u rej(Q=%u W=%u S=%u) walking=%d\n",
+               (unsigned)samp, (unsigned)fire, (unsigned)arm, (unsigned)rq, (unsigned)rw,
+               (unsigned)rs, walking);
+        printf("dv: max=%d last=%d  >400=%u >600=%u >800=%u\n", mx, last,
+               (unsigned)b4, (unsigned)b6, (unsigned)b8);
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "test") == 0) {
+        int walk = 0, flick = 0, held = 0, wave = 0;
+        wd_motion_wake_test(&walk, &flick, &held, &wave);
+        /* the first stride of a walk is indistinguishable from a flick by construction,
+         * so one wake at walk start is allowed and more is not */
+        bool ok = (walk <= 1 && flick == 1 && held == 1 && wave == 0);
+        printf("flick test: walk=%d flick=%d held=%d wave=%d (want <=1/1/1/0) -> %s\n",
+               walk, flick, held, wave, ok ? "PASS" : "FAIL");
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "sim") == 0) {
+        int dv = argc > 2 ? atoi(argv[2]) : 0;
+        wd_motion_wake_sim(dv);
+        printf("flick: injected dv=%d\n", dv);
+        return 0;
+    }
+    printf("flick: thr=%dmg peak=%dmg deg=%d\n", wd_motion_wake_threshold(),
+           wd_motion_wake_peak(), wd_motion_wake_degrees());
+    return 0;
+}
+
 static int cmd_pwrlog(int argc, char **argv)
 {
     if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
@@ -549,10 +778,71 @@ static int cmd_pwrlog(int argc, char **argv)
 
 static int cmd_pm(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    if (argc > 1) {
+        /* Set the DFS ceiling for power A/B runs: 80 vs 160 vs 240, min and light sleep
+         * untouched so exactly one variable moves. */
+        int mhz = atoi(argv[1]);
+        if (mhz != 80 && mhz != 160 && mhz != 240) {
+            printf("pm: max freq must be 80, 160 or 240\n");
+            return 0;
+        }
+        esp_pm_config_t cfg = {
+            .max_freq_mhz = mhz,
+            .min_freq_mhz = 80,
+            .light_sleep_enable = true,
+        };
+        esp_err_t e = esp_pm_configure(&cfg);
+        printf("pm max=%d MHz -> %s (cpu now %d MHz)\n", mhz, esp_err_to_name(e),
+               (int)(esp_clk_cpu_freq() / 1000000));
+        return 0;
+    }
     printf("pm: cpu=%d MHz\n", (int)(esp_clk_cpu_freq() / 1000000));
     esp_pm_dump_locks(stdout);
+    return 0;
+}
+
+static int cmd_sleep(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "sim") == 0) {
+        svc_sleep_sim();
+        printf("sleep: simulated night stored\n");
+    } else if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+        svc_sleep_clear();
+        printf("sleep: cleared\n");
+    }
+    char st[192];
+    svc_sleep_status(st, sizeof(st));
+    printf("sleep: %s\n", st);
+    sleep_night_t n;
+    if (svc_sleep_last(&n)) {
+        printf("last: %ld bed %02u:%02u wake %02u:%02u asleep %u waso %u wakes %u eff %u%%\n",
+               (long)n.date, (unsigned)(n.bed_m / 60), (unsigned)(n.bed_m % 60),
+               (unsigned)(n.wake_m / 60), (unsigned)(n.wake_m % 60),
+               (unsigned)n.asleep_m, (unsigned)n.waso_m, (unsigned)n.awakenings,
+               (unsigned)n.eff_pct);
+        uint8_t seg[8];
+        int cnt = svc_sleep_segments(seg, 8);
+        printf("seg[0..%d]:", cnt > 0 ? cnt - 1 : 0);
+        for (int i = 0; i < cnt; i++) {
+            printf(" %u", (unsigned)seg[i]);
+        }
+        printf("\n");
+    } else {
+        printf("last: none\n");
+    }
+    return 0;
+}
+
+static int cmd_night(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "on") == 0) {
+        svc_night_enter();
+    } else if (argc >= 2 && strcmp(argv[1], "off") == 0) {
+        svc_night_exit();
+    }
+    extern volatile bool g_screen_on;
+    printf("night: %s (age %lums) muted=%d screen=%d\n", svc_night_active() ? "on" : "off",
+           (unsigned long)svc_night_age_ms(), (int)wd_motor_muted(), (int)g_screen_on);
     return 0;
 }
 
@@ -698,6 +988,29 @@ static int cmd_sd(int argc, char **argv)
     return 0;
 }
 
+/* ESP_RST_* by name: "panic" and "brownout" are the two that matter when a watch is
+ * reported to have restarted by itself, and they have completely different fixes. */
+static const char *reset_name(int r)
+{
+    switch (r) {
+    case 1:  return "poweron";
+    case 3:  return "sw";
+    case 4:  return "panic";
+    case 5:  return "int_wdt";
+    case 6:  return "task_wdt";
+    case 7:  return "wdt";
+    case 8:  return "deepsleep";
+    case 9:  return "brownout";
+    case 10: return "sdio";
+    case 11: return "usb";
+    case 12: return "jtag";
+    case 13: return "efuse";
+    case 14: return "pwr_glitch";
+    case 15: return "cpu_lockup";
+    default: return "unknown";
+    }
+}
+
 static int cmd_info(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -707,6 +1020,11 @@ static int cmd_info(int argc, char **argv)
            ui_view_name(), wd_notif_count(), wd_notif_unread(),
            wd_conn_wifi_enabled(), wd_conn_bt_enabled(), wd_conn_wifi_ip(),
            (unsigned)(esp_get_free_heap_size() / 1024));
+    {
+        extern volatile int g_reset_code, g_boot_count;
+        printf("reset=%s boots=%d up=%llus\n", reset_name(g_reset_code), g_boot_count,
+               (unsigned long long)(esp_timer_get_time() / 1000000));
+    }
     printf("endpoint=%s\n", g_settings.hermes_url[0] ? g_settings.hermes_url : "(unset)");
     return 0;
 }
@@ -724,7 +1042,21 @@ static int cmd_set(int argc, char **argv)
         printf("token set\n");
         return 0;
     }
-    printf("set url <url> | set token <token>\n");
+    /* the only way to tune this without a slider under the thumb: try a value, flick
+     * a few times, read flick.log. Degrees are what the slider shows. */
+    if (argc >= 3 && strcmp(argv[1], "sens") == 0) {
+        int v = atoi(argv[2]);
+        if (v < 0 || v > 100) {
+            printf("sens 0..100\n");
+            return 1;
+        }
+        g_settings.wake_sens = (uint8_t)v;
+        settings_save();
+        printf("wake_sens=%d -> %d deg (%d mg)\n", v, wd_motion_wake_degrees(),
+               wd_motion_wake_threshold());
+        return 0;
+    }
+    printf("set url <url> | set token <token> | set sens <0..100>\n");
     return 1;
 }
 
@@ -791,6 +1123,7 @@ void console_start(void)
         {.command = "buzz", .help = "buzz [0-100] set strength and play a sample", .func = cmd_buzz},
         {.command = "alarm", .help = "alarm hh:mm | on | off | test", .func = cmd_alarm},
         {.command = "vibe", .help = "vibe <0 tap|1 double|2 long|3 triple>", .func = cmd_vibe},
+        {.command = "haptics", .help = "haptics [on|off]: the vibration switch", .func = cmd_haptics},
         {.command = "wifi", .help = "wifi scan|join <ssid> <pass>|on|off|status", .func = cmd_wifi},
         { .command = "cfg", .help = "cfg bt|secs on|off | cfg dump", .func = cmd_cfg },
                 { .command = "nvs", .help = "nvs partition usage", .func = cmd_nvs },
@@ -801,12 +1134,23 @@ void console_start(void)
         {.command = "time", .help = "time [set <epoch>|sync]: clock and sync state", .func = cmd_time},
         {.command = "reboot", .help = "reboot: restart the watch", .func = cmd_reboot},
         {.command = "pm", .help = "pm: cpu frequency and power locks", .func = cmd_pm},
+        {.command = "pmstats", .help = "pmstats: time in each cpu mode and in light sleep", .func = cmd_pmstats},
+        {.command = "tasks", .help = "tasks: per-task cpu time", .func = cmd_tasks},
+        {.command = "power", .help = "power: pm locks, panel, touch and radio state", .func = cmd_power},
+        {.command = "screen", .help = "screen on|off: panel sleep-in/out (bench)", .func = cmd_screen},
         {.command = "pwrlog", .help = "pwrlog [clear]: one-minute battery trace", .func = cmd_pwrlog},
+        {.command = "boost", .help = "boost [on|off]: AMOLED rail gating kill-switch", .func = cmd_boost},
+        {.command = "phase", .help = "phase [<min>|force <0-3>]: battery A/B rig", .func = cmd_phase},
+        {.command = "pwrsum", .help = "pwrsum: the card trace summarised, mV/h per boot", .func = cmd_pwrsum},
+        {.command = "cat", .help = "cat <file>: print a file from /sdcard", .func = cmd_cat},
+        {.command = "flick", .help = "flick [sim <dv>]: motion-wake threshold and bench inject", .func = cmd_flick},
+        {.command = "sleep", .help = "sleep [sim|clear]: last night and the tracker state", .func = cmd_sleep},
+        {.command = "night", .help = "night on|off: sleep mode from the bench", .func = cmd_night},
     {.command = "bt", .help = "bt state|on|off|pair", .func = cmd_bt},
     {.command = "rec", .help = "rec start|stop|list|play <f>|stats <f>|upload <f>|del <f>", .func = cmd_rec},
-        {.command = "ui", .help = "ui face [n]|launcher|notif|settings|rec|timer|sw|calc|power", .func = cmd_ui},
+        {.command = "ui", .help = "ui face [n]|launcher|notif|sleep|settings|rec|timer|sw|calc|power", .func = cmd_ui},
         {.command = "info", .help = "device state", .func = cmd_info},
-        {.command = "set", .help = "set url <url> | set token <token>", .func = cmd_set},
+        {.command = "set", .help = "set url <url> | set token <token> | set sens <n>", .func = cmd_set},
         {.command = "shot", .help = "dump the screen as hex rgb565", .func = cmd_shot},
         {.command = "sd", .help = "diagnose the sd card", .func = cmd_sd},
         {.command = "i2c", .help = "scan the i2c bus", .func = cmd_i2c},

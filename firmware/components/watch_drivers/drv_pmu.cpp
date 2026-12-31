@@ -48,6 +48,14 @@ extern "C" bool wd_pmu_init(i2c_master_bus_handle_t bus)
         ESP_LOGE(TAG, "AXP2101 init failed");
         return false;
     }
+    /* The cell is really ~150-200 mAh - the 400 mAh label is fiction, owners of
+     * this board measured 100-200. The charger ships tuned for the label: 200 mA
+     * constant current into a 125 mA termination, which for a cell this size
+     * ends the charge while there is still room. The AXP2101's finest step,
+     * 25 mA, is the right termination for it. */
+    PMU.setChargerTerminationCurr(XPOWERS_AXP2101_CHG_ITERM_25MA);
+    PMU.enableChargerTerminationLimit();
+
     /* keep the rails the board already needs; nothing to enable here yet */
     PMU.enableBattDetection();
     PMU.enableVbusVoltageMeasure();

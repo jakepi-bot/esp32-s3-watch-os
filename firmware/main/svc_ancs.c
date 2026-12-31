@@ -76,6 +76,7 @@ static int  s_resub_left;      /* attempts left in the current link */
 static bool s_notif_seen;      /* any notification arrived on this link */
 static esp_timer_handle_t s_adv_timer;
 static bool s_adv_paused;
+static int64_t s_pause_ms;     /* when the radio was handed to Wi-Fi */
 static uint8_t s_own_addr_type;
 static char s_name[16] = "Watch";
 static bool s_bonded;      /* peer keys are stored: a phone may reconnect any time */
@@ -454,14 +455,92 @@ static int64_t s_last_link_ms;
 
 int wd_ancs_adv_interval_ms(void)
 {
-    return s_slow_adv ? 500 : 100;
+    return s_slow_adv ? 1000 : 60;
+}
+
+/* Two link profiles. Fast is for a lit screen: an alert lands in tens of milliseconds.
+ * Slow is for a dark one - 200-300 ms intervals with a latency of four let the radio
+ * skip up to four anchors, so it listens about once a second instead of thirty times,
+ * and the supervision timeout is the longest iOS allows (5 s) so the link survives a
+ * few lost anchors without dropping. Notifications can be up to ~1.2 s late, which is
+ * invisible on a watch that is not being looked at. */
+static bool s_link_slow;
+
+void wd_ancs_set_power_saver(bool on)
+{
+    if (!s.conn || s_link_slow == on) {
+        return;
+    }
+    struct ble_gap_upd_params up = {0};
+    if (on) {
+        up.itvl_min = 160;              /* 200 ms */
+        up.itvl_max = 240;              /* 300 ms */
+        up.latency = 4;                 /* (1+4) x 300 ms = 1.5 s < 5 s timeout */
+        up.supervision_timeout = 500;   /* 5 s; iOS refuses anything above 6 s */
+    } else {
+        up.itvl_min = 24;               /* 30 ms */
+        up.itvl_max = 40;               /* 50 ms */
+        up.latency = 0;
+        up.supervision_timeout = 800;   /* 8 s, as before */
+    }
+    int rc = ble_gap_update_params(s.conn, &up);
+    evlog("link %s rc=%d", on ? "slow" : "fast", rc);
+    if (rc == 0) {
+        s_link_slow = on;
+    }
+}
+
+void wd_ancs_link_params(int *itvl_ms, int *latency, int *timeout_ms)
+{
+    *itvl_ms = *latency = *timeout_ms = -1;
+    if (!s.conn) {
+        return;
+    }
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(s.conn, &d) != 0) {
+        return;
+    }
+    *itvl_ms = (int)d.conn_itvl * 125 / 100;
+    *latency = d.conn_latency;
+    *timeout_ms = (int)d.supervision_timeout * 10;
 }
 static const int64_t s_boot_ms = 0;   /* esp_timer starts at zero: uptime in ms */
 
 static void adv_keeper_cb(void *arg)
 {
     (void)arg;
-    if (!s_running || s_adv_paused || s.state >= ST_CONNECTED) {
+    if (!s_running) {
+        return;
+    }
+    /* A scan takes seconds. A pause that has lasted longer than the longest scan is
+     * a pause nobody is going to lift - and while it is up the keeper skips, so the
+     * watch stays silent until it reboots. That is exactly "Bluetooth will not
+     * reconnect", so expire it here. */
+    if (s_adv_paused) {
+        int64_t held = esp_timer_get_time() / 1000 - s_pause_ms;
+        if (held > 30000) {
+            evlog("radio pause held %lld s, resuming", (long long)(held / 1000));
+            ESP_LOGW(TAG, "advertising pause stuck %lld s, resuming", (long long)(held / 1000));
+            s_adv_paused = false;
+        } else {
+            return;
+        }
+    }
+    if (s.state >= ST_CONNECTED) {
+        /* A link that the controller no longer has, but no disconnect event ever
+         * reported, holds the only connection slot forever: the phone is refused and
+         * the keeper sees "connected" and stays quiet. Ask the stack whether the
+         * handle is still real. */
+        struct ble_gap_conn_desc d;
+        if (s.conn && ble_gap_conn_find(s.conn, &d) != 0) {
+            evlog("link %d vanished, resetting state", s.conn);
+            ESP_LOGW(TAG, "link %d vanished without a disconnect, resetting", s.conn);
+            s.state = ST_IDLE;
+            s.encrypted = false;
+            s.conn = 0;
+            s.have_pending = false;
+            s.ns_cccd = s.ds_cccd = s.ns_val = s.ds_val = s.cp_val = 0;
+        }
         return;
     }
     /* A watch that has never connected since boot is the common case (phone out of
@@ -470,7 +549,7 @@ static void adv_keeper_cb(void *arg)
      * boot when there has been no connection yet. */
     int64_t ref_ms = s_last_link_ms ? s_last_link_ms : s_boot_ms;
     int64_t idle_ms = esp_timer_get_time() / 1000 - ref_ms;
-    if (!s_slow_adv && idle_ms > 120000) {
+    if (!s_slow_adv && idle_ms > 30000) {
         s_slow_adv = true;
         evlog("no link for %lld s, slow advertising", (long long)(idle_ms / 1000));
         if (ble_gap_adv_active()) {
@@ -775,10 +854,12 @@ static int adv_start_only(void)
     struct ble_gap_adv_params ap = {0};
     ap.conn_mode = BLE_GAP_CONN_MODE_UND;
     ap.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    /* NimBLE's default is fast advertising forever. A watch only needs to be
-     * findable, and 100-150 ms leaves the shared radio enough air for Wi-Fi. */
-    ap.itvl_min = BLE_GAP_ADV_ITVL_MS(s_slow_adv ? 500 : 100);
-    ap.itvl_max = BLE_GAP_ADV_ITVL_MS(s_slow_adv ? 600 : 150);
+    /* NimBLE's default is fast advertising forever, and on a board with no 32 kHz
+     * crystal every advertising event is a full radio wake on the main XTAL. One
+     * second is still found by a phone in seconds; 60 ms is kept for the half minute
+     * after boot or a disconnect, when the phone is expected to be reaching for us. */
+    ap.itvl_min = BLE_GAP_ADV_ITVL_MS(s_slow_adv ? 1000 : 60);
+    ap.itvl_max = BLE_GAP_ADV_ITVL_MS(s_slow_adv ? 1100 : 90);
     return ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &ap, gap_event, NULL);
 }
 
@@ -976,6 +1057,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                     .supervision_timeout = 800, /* 8 s */
                 };
                 int rc = ble_gap_update_params(s.conn, &up);
+                s_link_slow = false;   /* this is the fast profile; a dark screen re-slows it */
                 int8_t rssi = 0;
                 int rr = ble_gap_conn_rssi(s.conn, &rssi);
                 evlog("link params rc=%d rssi=%d", rc, rr == 0 ? rssi : -999);
@@ -1168,6 +1250,7 @@ void wd_ancs_adv_pause(bool pause)
         if (s.state == ST_ADVERTISING) {
             ble_gap_adv_stop();
             s_adv_paused = true;
+            s_pause_ms = esp_timer_get_time() / 1000;
             ESP_LOGI(TAG, "advertising paused for the radio");
         }
     } else if (s_adv_paused) {

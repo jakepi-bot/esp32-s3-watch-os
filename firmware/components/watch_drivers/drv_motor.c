@@ -144,9 +144,37 @@ void wd_motor_set_level(uint8_t pct)
     s_level = pct > 100 ? 100 : pct;
 }
 
+static bool s_muted;
+
+void wd_motor_set_muted(bool muted)
+{
+    s_muted = muted;
+    if (muted) {
+        wd_motor_stop();   /* do not finish a pattern that is already running */
+    }
+}
+
+bool wd_motor_muted(void)
+{
+    return s_muted;
+}
+
+void wd_motor_play_urgent(wd_haptic_t p)
+{
+    /* the alarm is the one sound that must survive sleep mode */
+    bool was = s_muted;
+    s_muted = false;
+    wd_motor_play(p);
+    s_muted = was;
+}
+
 void wd_motor_play(wd_haptic_t p)
 {
     if (!s_ok || p >= WD_HAPTIC_COUNT) {
+        return;
+    }
+    if (s_muted) {
+        ESP_LOGD(TAG, "play %d suppressed (muted)", (int)p);
         return;
     }
     ESP_LOGI(TAG, "play %d", (int)p);

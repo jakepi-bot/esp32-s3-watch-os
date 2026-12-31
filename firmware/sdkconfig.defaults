@@ -86,3 +86,16 @@ CONFIG_BT_CTRL_MODEM_SLEEP=y
 CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
 CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
 CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
+# Light sleep (esp_pm_config_t.light_sleep_enable) is what took the idle watch from
+# ~55 mA to a few mA: with it off the CPU never stops burning between BLE events.
+# The idle-task watchdog checks are meaningless while the core is asleep and only
+# produce a warning every five seconds, so they go.
+CONFIG_PM_SLP_DISABLE_GPIO=y
+CONFIG_ESP_SYSTEM_PM_POWER_DOWN_CPU=y
+CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=y
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set
+
+# Light-sleep duty has to be measurable, not assumed: this records time and
+# count per lock so `power` can show awake-vs-asleep instead of a guess.
+CONFIG_PM_PROFILING=y
